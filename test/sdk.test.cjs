@@ -74,3 +74,40 @@ test('CLI: offline commands', () => {
   assert.equal(info.program, sdk.deployment.program);
   assert.ok(cli('tokens').out.tokens.some(t => t.symbol === 'VBC'));
 });
+
+// Every Chinese error the protocol client can throw (src/core) has an English text: literals in throws and Error()
+// calls, exported message constants and returned error strings. Progress text (status/onClaimProgress) is not an error.
+test('every protocol client error translates to English', () => {
+  const { readdirSync, readFileSync, statSync } = require('node:fs');
+  const files = [];
+  const walk = (dir) => { for (const name of readdirSync(dir)) { const p = join(dir, name); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.ts')) files.push(p); } };
+  walk(join(root, 'src/core'));
+  const chinese = /[一-鿿]/;
+  const errorLine = /Error\(|\bthrow\b|AlreadyActivated\(|TransactionCancelled\(|export const [A-Z_]+ = ['`]|\breturn\b|\|\| ['`]/;
+  const progressLine = /\bstatus\(|onClaimProgress\?*\.?\(|\breport\(/;
+  const missing = [];
+  let checked = 0;
+  for (const file of files) {
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      const code = line.trim();
+      if (code.startsWith('//') || code.startsWith('*') || !chinese.test(line) || !errorLine.test(line) || progressLine.test(line)) return;
+      for (const [, , body] of line.matchAll(/(['"`])((?:(?!\1)[^\\]|\\.)*)\1/g)) {
+        if (!chinese.test(body)) continue;
+        const sample = body.replace(/\$\{[^}]*\}/g, '7');
+        const translated = sdk.translateProtocolMessage(sample);
+        checked++;
+        if (!translated || chinese.test(translated.message)) missing.push(`${file.slice(root.length + 1)}:${i + 1}  ${sample}`);
+      }
+    });
+  }
+  assert.ok(checked > 50, `only ${checked} messages found: the scan is broken`);
+  assert.deepEqual(missing, []);
+});
+
+test('an unknown Chinese message stays out of the English message', () => {
+  const e = sdk.toRadarLabError(new Error('某个未知错误'));
+  assert.equal(e.code, 'PROTOCOL_ERROR');
+  assert.ok(!/[一-鿿]/.test(e.message));
+  assert.equal(e.detail, '某个未知错误');
+  assert.deepEqual(sdk.translateProtocolMessage('最多支持 6 位小数'), { code: 'INVALID_AMOUNT', message: 'At most 6 decimals.' });
+});

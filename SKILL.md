@@ -20,7 +20,8 @@ npm i -g @radarlab/sdk      # provides the `radarlab` command (Node 20+)
 radarlab info               # check it runs: version, program and known tokens
 ```
 
-Every command prints one JSON object. A failure is `{"error": {"code": "...", "message": "..."}}` with exit code 1.
+Every command prints one JSON object. A failure is `{"error": {"code": "...", "message": "..."}}` with exit code 1;
+everything is in English.
 `--rpc <url>` uses another Solana RPC than the built-in public ones.
 
 ## Tokens, amounts, slippage
@@ -62,7 +63,7 @@ the pool price (USDC/USDT: auto only). `lp-remove --to` sells the withdrawn toke
 1. Run `radarlab status --wallet <w> --token <t>` first. If `activated` is false, the user must activate with a
    referrer (an activated wallet the user names) before anything else. Check the balance covers the amount. A stake
    below `minimumStake` earns no staking or community rewards; say so.
-2. Run the transaction command. The answer holds `transaction` (base64), `purpose`, `stage`, `changes` (the wallet's
+2. Run the transaction command. The answer holds `transaction` (base64), `purpose`, `changes` (the wallet's
    simulated balance changes; null when not simulated), `notes`, `expiresAt`, `presigned` and `next`.
 3. Show the user `purpose`, `changes` and every note, and ask for explicit confirmation.
 4. Sign and send with the user's wallet:
@@ -75,8 +76,6 @@ the pool price (USDC/USDT: auto only). `lp-remove --to` sells the withdrawn toke
 
 Special cases:
 
-- **`stage: "lookup-table"`**: the operation first needs the wallet's own address lookup table (claims with LP fees).
-  Sign and send this preparation, wait until it is confirmed, then run the **same command again** for the operation.
 - **`presigned`**: temporary accounts the SDK created and already signed (a WSOL account for a swap, an LP position
   NFT), exactly as the Radar Lab app does. The wallet signs only as fee payer. If a wallet refuses a partly signed
   transaction, report that; do not try to work around it.
@@ -90,9 +89,9 @@ Special cases:
 `NOT_ACTIVATED` (activate first), `ALREADY_ACTIVATED`, `REFERRER_NOT_ACTIVATED`, `INSUFFICIENT_BALANCE`,
 `INVALID_AMOUNT`, `INVALID_ARGUMENT`, `INVALID_ADDRESS`, `NOT_A_WALLET` (a mint, pool or multisig vault was given as
 the wallet), `UNKNOWN_TOKEN`, `TOKEN_NOT_LAUNCHED`, `NOTHING_STAKED`, `NO_LP_POSITION`, `NOT_CLAIMABLE`, `NOT_DUE`,
-`NOT_FOUND`, `LOOKUP_TABLE_PENDING` (run again in a few seconds), `POOL_CAPACITY`, `TRANSACTION_TOO_LARGE`,
-`SIMULATION_FAILED` (the chain rejected it; the message has the logs), `PROTOCOL_ERROR` (the protocol client's own
-message, sometimes in Chinese).
+`NOT_FOUND`, `POOL_CAPACITY` (try again later), `TRANSACTION_TOO_LARGE`, `SIMULATION_FAILED` (the chain rejected it;
+the message has the logs), `PROTOCOL_ERROR` (the protocol's own error; when it has no English text yet, the original
+is in `detail` and the message says so).
 
 ## Rules
 

@@ -1,6 +1,6 @@
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import {
-  AddressLookupTableAccount, AddressLookupTableProgram, ComputeBudgetProgram, Connection, Keypair, PublicKey,
+  AddressLookupTableAccount, ComputeBudgetProgram, Connection, Keypair, PublicKey,
   TransactionMessage, VersionedTransaction, type TransactionInstruction,
 } from '@solana/web3.js';
 import { PLATFORM_LOOKUP_TABLE, PROGRAM_ID, ROUTER_ENABLED } from './core/config';
@@ -15,6 +15,7 @@ import { RadarLabError, toRadarLabError } from './errors';
 import { resolveToken, TOKENS, type TokenInfo } from './tokens';
 
 export { RadarLabError, toRadarLabError, type ErrorCode } from './errors';
+export { translateProtocolMessage } from './messages';
 export { resolveToken, TOKENS, type TokenInfo } from './tokens';
 
 // @radarlab/sdk: Radar Lab for Node.js and agents. It reads chain state and builds the same transactions the Radar Lab
@@ -44,12 +45,6 @@ export type UnsignedTransaction = {
   transaction: string;
   /** What the transaction does, in one line. */
   purpose: string;
-  /**
-   * `transaction`: the operation itself. `lookup-table`: a one-time preparation that creates or extends the wallet's
-   * address lookup table, which this operation needs to fit; send it, wait for confirmation, then run the same
-   * operation again.
-   */
-  stage: 'transaction' | 'lookup-table';
   /** Rebuild after this (unix seconds): the blockhash inside lasts about a minute. */
   expiresAt: number;
   /** The wallet's simulated balance changes in whole units (negative: spent); null when the operation is not simulated. */
@@ -192,38 +187,8 @@ export function createRadarLab(options: RadarLabOptions = {}) {
   }
 
   /**
-   * The wallet's own lookup table, as the app uses it for bundles that name a `lookupOwner` (claims with LP fees):
-   * the lookups to compile with, or a preparation transaction that creates or extends the table first.
-   */
-  async function userLookups(client: Client, user: PublicKey, bundle: Bundle, base: AddressLookupTableAccount[]): Promise<{ lookups: AddressLookupTableAccount[] } | { prepare: TransactionInstruction[]; created: boolean }> {
-    if (!bundle.lookupOwner) return { lookups: base };
-    const stored = (await client.program.account.defiUserState.fetch(bundle.lookupOwner)).lookupTable;
-    let table = stored.equals(PublicKey.default) ? null : (await connection.getAddressLookupTable(stored)).value;
-    if (table && (!table.isActive() || !table.state.authority?.equals(user))) table = null;
-    if (table && await connection.getSlot('confirmed') <= table.state.lastExtendedSlot)
-      throw new RadarLabError('LOOKUP_TABLE_PENDING', 'The wallet\'s address lookup table was just updated and is not usable yet. Run the same command again in a few seconds.');
-    const lookups = table ? [...base, table] : base;
-    const { transaction, size } = compile(user, bundle.instructions, PublicKey.default.toBase58(), lookups);
-    if (transaction && size <= 1232) return { lookups };
-    const message = transaction?.message ?? new TransactionMessage({ payerKey: user, recentBlockhash: PublicKey.default.toBase58(), instructions: bundle.instructions }).compileToV0Message(lookups);
-    const invoked = new Set(message.compiledInstructions.map(ix => ix.programIdIndex));
-    const missing = message.staticAccountKeys.filter((_, index) => index >= message.header.numRequiredSignatures && !invoked.has(index));
-    if (!missing.length) return { lookups };
-    const prepare: TransactionInstruction[] = [];
-    let address = table?.key;
-    if (!address) {
-      const [create, created] = AddressLookupTableProgram.createLookupTable({ authority: user, payer: user, recentSlot: await connection.getSlot('finalized') });
-      prepare.push(create);
-      address = created;
-    }
-    prepare.push(AddressLookupTableProgram.extendLookupTable({ lookupTable: address, authority: user, payer: user, addresses: missing.slice(0, 20) }));
-    if (!table) prepare.push(await client.program.methods.defiSetLookupTable().accountsStrict({ payer: user, userStakeState: bundle.lookupOwner, addressLookupTable: address }).instruction());
-    return { prepare, created: !table };
-  }
-
-  /**
    * The app's build loop (core execute) without the send: build, add the pages a simulation reports missing, and
-   * hand back the first transaction the wallet has to sign: the operation, or the lookup-table preparation before it.
+   * hand back the transaction for the wallet to sign. It compiles with the platform's and the token's address tables.
    */
   async function prepare(client: Client, info: TokenInfo | null, s: Snapshot | null, user: PublicKey, purpose: string,
     build: (pages: DeFiPages) => Promise<Bundle>, initial: DeFiPages, notes: string[] = []): Promise<UnsignedTransaction> {
@@ -235,22 +200,9 @@ export function createRadarLab(options: RadarLabOptions = {}) {
         if (error instanceof AlreadyActivated) throw new RadarLabError('ALREADY_ACTIVATED', 'This wallet is already activated.');
         throw toRadarLabError(error);
       }
-      if (bundle.prepareLookup) throw new RadarLabError('PROTOCOL_ERROR', 'This operation needs a project lookup table first, which the SDK does not create.');
-      const user_ = await userLookups(client, user, bundle, [...platformTables, ...(bundle.lookups ?? [])]);
+      if (bundle.prepareLookup) throw new RadarLabError('PROTOCOL_ERROR', 'This is a launch step, which the SDK does not build.');
       const { blockhash } = await connection.getLatestBlockhash('confirmed');
-      if ('prepare' in user_) {
-        const { transaction } = compile(user, user_.prepare, blockhash, platformTables);
-        if (!transaction) throw new RadarLabError('TRANSACTION_TOO_LARGE', 'The lookup-table preparation does not fit in one transaction.');
-        const sim = await simulate(transaction, watch.slice(0, 1));
-        if (sim.err) throw new RadarLabError('SIMULATION_FAILED', `Simulation failed: ${JSON.stringify(sim.err)}\n${sim.logs.slice(-6).join('\n')}`);
-        return {
-          transaction: Buffer.from(transaction.serialize()).toString('base64'), stage: 'lookup-table',
-          purpose: `${user_.created ? 'Create' : 'Extend'} the wallet's address lookup table, needed once before: ${purpose}`,
-          expiresAt: Math.floor(Date.now() / 1000) + 60, changes: sim.changes, computeUnits: sim.computeUnits, presigned: [],
-          notes: ['After this transaction confirms, run the same command again to build the operation itself.'],
-        };
-      }
-      const { transaction, size } = compile(user, bundle.instructions, blockhash, user_.lookups);
+      const { transaction, size } = compile(user, bundle.instructions, blockhash, [...platformTables, ...(bundle.lookups ?? [])]);
       if (!transaction || size > 1232) throw new RadarLabError('TRANSACTION_TOO_LARGE', `The transaction is ${Number.isFinite(size) ? `${size} bytes` : 'too large'}, over the 1232-byte limit.`);
       if (bundle.minimumLamports !== undefined) {
         const balance = BigInt(await connection.getBalance(user, 'confirmed'));
@@ -272,7 +224,7 @@ export function createRadarLab(options: RadarLabOptions = {}) {
       const presigned = (bundle.signers ?? []).map(k => k.publicKey.toBase58());
       if (bundle.signers?.length) transaction.sign(bundle.signers);
       return {
-        transaction: Buffer.from(transaction.serialize()).toString('base64'), purpose, stage: 'transaction',
+        transaction: Buffer.from(transaction.serialize()).toString('base64'), purpose,
         expiresAt: Math.floor(Date.now() / 1000) + 60, changes, computeUnits, presigned,
         notes: [...notes, ...(bundle.retryStaleSeeds ? ['If it fails because another activation landed first, build it again.'] : [])],
       };
@@ -511,7 +463,7 @@ export function createRadarLab(options: RadarLabOptions = {}) {
     try {
       raw = lpWithdrawalAmount(String(percent), liquidity);
       q = await client.quote(raw, info.symbol, 'dual', false, output);
-    } catch (error) { throw new RadarLabError('INVALID_AMOUNT', toRadarLabError(error).message); }
+    } catch (error) { throw toRadarLabError(error); }
     const keys = { native: Keypair.generate(), nft: Keypair.generate() }, bps = Math.round(pct * 100);
     const initial = await client.initialPages(user, false);
     return prepare(client, info, s, user, `Withdraw ${percent}% of the ${info.symbol}/SOL LP position${output ? `, sold to ${output}` : ''}`, pages => client.lp(user, q, bps, pages, keys), initial);

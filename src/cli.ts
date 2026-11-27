@@ -114,6 +114,6 @@ main().then(result => {
   process.exit(0);
 }, (error: unknown) => {
   const e = toRadarLabError(error);
-  process.stdout.write(`${JSON.stringify({ error: { code: e.code, message: e.message } }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ error: { code: e.code, message: e.message, ...(e.detail ? { detail: e.detail } : {}) } }, null, 2)}\n`);
   process.exit(1);
 });
