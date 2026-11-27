@@ -111,3 +111,17 @@ test('an unknown Chinese message stays out of the English message', () => {
   assert.equal(e.detail, '某个未知错误');
   assert.deepEqual(sdk.translateProtocolMessage('最多支持 6 位小数'), { code: 'INVALID_AMOUNT', message: 'At most 6 decimals.' });
 });
+
+// The public IDL copies list only what users call: no administrator, configuration, role-issuing or maintenance
+// instruction, and none of the custody program's (it is called by the main program only).
+test('the IDLs hold user instructions only', () => {
+  const theforce = require('../src/core/generated/theforce.json');
+  const custody = require('../src/core/generated/asset_custody.json');
+  const names = theforce.instructions.map(i => i.name);
+  const privileged = names.filter(n => /^(set_|update_|admin_|withdraw_|grant_|create_(achievement|role)|initialize$|expand_|extend_|resize_|reclaim_|burn_|close_|claim_(referral|snapshot_lp|presale_lp)|defi_(refresh|launch|crank|sync|set_lookup))/.test(n) && n !== 'set_snapshot_root');
+  assert.deepEqual(privileged, []);
+  for (const used of ['defi_stake', 'defi_unstake', 'defi_compound', 'defi_claim_reward', 'defi_claim_lp_fees', 'defi_create_lp', 'defi_add_lp',
+    'defi_remove_lp', 'defi_zap_in', 'defi_zap_out', 'referral_v2', 'router_swap', 'claim_achievement', 'snapshot_buyback']) assert.ok(names.includes(used), used);
+  assert.deepEqual(custody.instructions, []);
+  for (const i of theforce.instructions) assert.ok(i.accounts.every(a => a.name !== 'admin' || i.name === 'launch_snapshot'), `${i.name} takes an admin signer`);
+});

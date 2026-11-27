@@ -547,21 +547,5 @@ export function createHonorClient(connection: Connection, reuse = false) {
     return { granted: true, active: attributes.some(([k, v]) => k === 'status' && v === 'active'), attributes: attributes.filter(([k]) => k !== 'status') };
   }
 
-  /**
-   * The issuer's transaction for `wallet`'s NFT of `role`: a grant when `active` is null (the wallet has none yet),
-   * otherwise the holder's new attributes with the status (false revokes, true keeps or reinstates).
-   */
-  async function issueRole(issuer: PublicKey, role: RoleConfig, wallet: PublicKey, attributes: [string, string][], active: boolean | null): Promise<Bundle> {
-    const pairs = attributes.map(([key, value]) => ({ key, value }));
-    const accounts = {
-      issuer, platformAuthority: pda(Buffer.from('platform_authority')), settings: settingsAddress, role: role.address, collection: role.collection,
-      wallet, asset: assetOf('role_asset', role.address, wallet), honorAuthority, coreProgram: CORE_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    };
-    const instruction = active === null
-      ? await program.methods.grantRole(pairs).accountsStrict(accounts).instruction()
-      : await program.methods.setRoleHolder(pairs, active).accountsStrict(accounts).instruction();
-    return { instructions: [instruction] };
-  }
-
-  return { program, load, held, achievementUris, claim, roleCatalog, roleHolder, issueRole };
+  return { program, load, held, achievementUris, claim, roleCatalog, roleHolder };
 }

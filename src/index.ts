@@ -445,6 +445,11 @@ export function createRadarLab(options: RadarLabOptions = {}) {
     if (source === 'USDC' || source === 'USDT') await requireStable(user, source, raw);
     let q: LpQuote;
     try { q = await client.quote(raw, source, method, true); } catch (error) { throw toRadarLabError(error); }
+    // Dual pays the other side too, at the pool price.
+    if (method === 'dual' && source === 'SOL' && q.counterpart > s.balance)
+      throw new RadarLabError('INSUFFICIENT_BALANCE', `Dual add also pays ${formatUnits(q.counterpart, decimals)} ${info.symbol}; the wallet holds ${formatUnits(s.balance, decimals)}.`);
+    if (method === 'dual' && source === info.symbol && q.counterpart + SOL_RESERVE > s.sol)
+      throw new RadarLabError('INSUFFICIENT_BALANCE', `Dual add also pays ${formatUnits(q.counterpart, SOL_DECIMALS)} SOL; the wallet holds ${formatUnits(s.sol, SOL_DECIMALS)} SOL (keep about 0.01 for fees and rent).`);
     const keys = { native: Keypair.generate(), nft: Keypair.generate() }, bps = Math.round(pct * 100);
     const initial = await client.initialPages(user, false);
     return prepare(client, info, s, user, `Add liquidity to ${info.symbol}/SOL with ${amount} ${source} (${method})`, pages => client.lp(user, q, bps, pages, keys), initial,

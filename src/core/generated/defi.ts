@@ -113,24 +113,6 @@ export function defiAccounts(program: PublicKey, pool: PublicKey, mint: PublicKe
   };
 }
 
-/** Platform administrator only (`admin` signs): re-rates `user`'s stored LP boost at the threshold in effect now. */
-export async function buildRefreshBoost(program: Program<Theforce>, pool: PublicKey, user: PublicKey, pages: DeFiPages, admin: PublicKey) {
-  const state = await program.account.defiPoolState.fetch(pool);
-  const mint = await program.provider.connection.getAccountInfo(state.tokenMint);
-  if (!mint) throw new Error("Missing pool mint");
-  const { accounting } = defiAccounts(program.programId, pool, state.tokenMint, user, mint.owner);
-  return {
-    instructions: [
-      await program.methods
-        .defiRefreshBoost(pages)
-        .accountsStrict({ accounting, admin, platformAuthority: pda(program.programId, "platform_authority") })
-        .remainingAccounts(pageAccounts(program.programId, pool, pages))
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
 type BoostPoolFields = {
   referenceTokens: { toString(): string }; boostCoverageBps: number | { toString(): string };
   boostSampleTokens: { toString(): string }; boostSampleTime: { toString(): string };
@@ -455,29 +437,6 @@ export async function buildCreatePoolLookup(program: Program<Theforce>, payer: P
           mint,
           poolLookup: poolLookupAddress(program.programId, mint),
           lookupAuthority: authority,
-          lookupTable,
-          addressLookupTableProgram: new PublicKey("AddressLookupTab1e1111111111111111111111111"),
-          systemProgram: SystemProgram.programId,
-        })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
-/** Platform administrator only: appends `addresses` to the mint's table (256 at most in all). */
-export async function buildAdminExtendPoolLookup(program: Program<Theforce>, admin: PublicKey, mint: PublicKey, addresses: PublicKey[]) {
-  const poolLookup = poolLookupAddress(program.programId, mint);
-  const { lookupTable } = await program.account.poolLookup.fetch(poolLookup);
-  return {
-    instructions: [
-      await program.methods
-        .adminExtendPoolLookup(addresses)
-        .accountsStrict({
-          payer: admin,
-          platformAuthority: pda(program.programId, "platform_authority"),
-          poolLookup,
-          lookupAuthority: poolLookupAuthority(program.programId, mint),
           lookupTable,
           addressLookupTableProgram: new PublicKey("AddressLookupTab1e1111111111111111111111111"),
           systemProgram: SystemProgram.programId,

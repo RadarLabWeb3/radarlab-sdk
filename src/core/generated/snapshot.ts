@@ -6,7 +6,6 @@ import {
   NATIVE_MINT,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
-  createCloseAccountInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import {
@@ -247,139 +246,10 @@ export async function buildAirdropSnapshotQuota(
   };
 }
 
-/** Platform administrator only, never the pool creator. A locked holder can still receive, but can neither transfer out nor redeem. */
-export async function buildSetSnapshotQuotaLock(
-  program: Program<Theforce>,
-  poolId: PublicKey,
-  admin: PublicKey,
-  owner: PublicKey,
-  locked: boolean
-) {
-  const { pool } = snapshotAddresses(program.programId, poolId);
-  return {
-    instructions: [
-      await program.methods
-        .setSnapshotQuotaLock(locked)
-        .accountsStrict({
-          admin,
-          platformAuthority: pda(program.programId, "platform_authority"),
-          pool,
-          owner,
-          quota: snapshotQuotaAddress(program.programId, pool, owner),
-        })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
-/**
- * Administrator or LP authority, after launch: closes `owner`'s empty quota with its receipt and
- * transfer log and returns the rent to the signer. The receipt and log may be absent. Several owners
- * fit in one transaction by concatenating the instructions.
- */
-export async function buildReclaimSnapshotAccounts(program: Program<Theforce>, poolId: PublicKey, admin: PublicKey, owner: PublicKey) {
-  const { pool, receipt, quota, transferLog } = snapshotAddresses(program.programId, poolId, owner);
-  return {
-    instructions: [
-      await program.methods
-        .reclaimSnapshotAccounts()
-        .accountsStrict({
-          admin,
-          platformAuthority: pda(program.programId, "platform_authority"),
-          launchpadConfig: launchpadConfigAddress(program.programId),
-          pool,
-          owner,
-          quota: quota!,
-          receipt: receipt!,
-          transferLog: transferLog!,
-        })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
 /** Holders may claim for this long after launch; then the leftovers can be burned and the accounts closed. */
 export const SNAPSHOT_CLAIM_PERIOD = 30 * 86_400;
 /** Bytes of a current `SnapshotPool` account (SNAPSHOT_POOL_SPACE); pools created before the burn fields have 783. */
 export const SNAPSHOT_POOL_SPACE = 927;
-
-const expireAuthority = (program: Program<Theforce>, admin: PublicKey) => ({
-  admin,
-  platformAuthority: pda(program.programId, "platform_authority"),
-  launchpadConfig: launchpadConfigAddress(program.programId),
-});
-
-/**
- * Administrator or LP authority: grows a pool account created before the burn fields existed to
- * `newSize` bytes (at least the current layout, at most 10,240 bytes more per call). The signer pays
- * the extra rent. Required before `buildBurnUnclaimedSnapshotPool` on such a pool.
- */
-export async function buildResizeSnapshotPool(program: Program<Theforce>, poolId: PublicKey, admin: PublicKey, newSize: number) {
-  const { pool } = snapshotAddresses(program.programId, poolId);
-  return {
-    instructions: [
-      await program.methods
-        .resizeSnapshotPool(newSize)
-        .accountsStrict({ ...expireAuthority(program, admin), pool, systemProgram: SystemProgram.programId })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
-/**
- * Administrator or LP authority, SNAPSHOT_CLAIM_PERIOD after launch: burns everything left in the
- * vault and records `burnedAmount` / `burnedAt` on the pool; claiming then fails. Once per pool.
- */
-export async function buildBurnUnclaimedSnapshotPool(program: Program<Theforce>, poolId: PublicKey, admin: PublicKey) {
-  const { pool, vault, mint, tokenVault } = snapshotAddresses(program.programId, poolId);
-  return {
-    instructions: [
-      await program.methods
-        .burnUnclaimedSnapshotPool()
-        .accountsStrict({
-          ...expireAuthority(program, admin),
-          pool,
-          poolState: pda(program.programId, "defi_pool", mint.toBuffer()),
-          vault,
-          mint,
-          tokenVault,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
-        })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
-/**
- * Administrator or LP authority, SNAPSHOT_CLAIM_PERIOD after launch: closes `owner`'s quota with its
- * receipt and transfer log whatever the quota still holds, locked or not, and returns the rent to the
- * signer. Several owners fit in one transaction by concatenating the instructions.
- */
-export async function buildCloseUnclaimedSnapshotAccounts(program: Program<Theforce>, poolId: PublicKey, admin: PublicKey, owner: PublicKey) {
-  const { pool, mint, receipt, quota, transferLog } = snapshotAddresses(program.programId, poolId, owner);
-  return {
-    instructions: [
-      await program.methods
-        .closeUnclaimedSnapshotAccounts()
-        .accountsStrict({
-          ...expireAuthority(program, admin),
-          pool,
-          poolState: pda(program.programId, "defi_pool", mint.toBuffer()),
-          owner,
-          quota: quota!,
-          receipt: receipt!,
-          transferLog: transferLog!,
-        })
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
 
 /**
  * Spends one buyback round of the treasury on the token and burns what it buys. Anyone may call
@@ -478,43 +348,6 @@ export async function buildLaunchSnapshot(
     ],
     signers: [nft],
     accounts: { ...rest, ...source, ...damm },
-  };
-}
-
-// unwrapSol closes the admin's WSOL ATA: its whole balance and rent return to the same admin.
-export async function buildClaimSnapshotFees(program: Program<Theforce>, poolId: PublicKey, admin: PublicKey, unwrapSol = false) {
-  const { pool, vault, mint } = snapshotAddresses(program.programId, poolId);
-  const state = await program.account.snapshotPool.fetch(pool);
-  const dammPool = deriveCustomizablePoolAddress(mint, NATIVE_MINT);
-  return {
-    instructions: [
-      await program.methods
-        .claimSnapshotLpFees()
-        .accountsStrict({
-          admin,
-          platformAuthority: pda(program.programId, "platform_authority"),
-          launchpadConfig: launchpadConfigAddress(program.programId),
-          pool,
-          vault,
-          dammPool,
-          position: state.position,
-          positionNftAccount: derivePositionNftAccount(state.nftMint),
-          mint,
-          wsolMint: NATIVE_MINT,
-          dammVaultA: deriveTokenVaultAddress(mint, dammPool),
-          dammVaultB: deriveTokenVaultAddress(NATIVE_MINT, dammPool),
-          adminToken: ata(mint, admin),
-          adminWsol: ata(NATIVE_MINT, admin, TOKEN_PROGRAM_ID),
-          poolAuthority: derivePoolAuthority(),
-          eventAuthority: pda(CP_AMM_PROGRAM_ID, "__event_authority"),
-          dammProgram: CP_AMM_PROGRAM_ID,
-          wsolProgram: TOKEN_PROGRAM_ID,
-          ...programs,
-        })
-        .instruction(),
-      ...(unwrapSol ? [createCloseAccountInstruction(ata(NATIVE_MINT, admin, TOKEN_PROGRAM_ID), admin, admin)] : []),
-    ],
-    signers: [] as Keypair[],
   };
 }
 

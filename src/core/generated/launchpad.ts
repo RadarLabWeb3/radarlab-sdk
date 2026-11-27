@@ -1,6 +1,6 @@
 // Generated from contracts/sdk/launchpad.ts.
-import { BN, Program } from "@coral-xyz/anchor";
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Program } from "@coral-xyz/anchor";
+import { PublicKey } from "@solana/web3.js";
 import type { Theforce } from "./theforce";
 
 /** Mirrored from programs/theforce/src/launchpad.rs. */
@@ -23,9 +23,6 @@ export const MAX_SNAPSHOT_PAYMENT_WINDOW = 30 * 24 * 60 * 60;
 
 export const launchpadConfigAddress = (program: PublicKey) =>
   PublicKey.findProgramAddressSync([Buffer.from("launchpad_config")], program)[0];
-
-const platformAuthorityAddress = (program: PublicKey) =>
-  PublicKey.findProgramAddressSync([Buffer.from("platform_authority")], program)[0];
 
 /**
  * The platform launch settings with their defaults applied: payment window (24 h while unset or 0),
@@ -54,74 +51,9 @@ export async function readLaunchpadSettings(program: Program<Theforce>) {
 /** What a launch applies while the administrator has not written the anti-sniping settings. */
 export const DEFAULT_LAUNCH_GUARD = { activationDelay: 3, cliffFeeBps: 8_000, feeDecaySeconds: 3 };
 
-/**
- * Platform administrator only: how launched DAMM pools open. Trading starts `activationDelay` seconds
- * after launch at `cliffFeeBps`, decaying exponentially to the pool's trade fee over `feeDecaySeconds`.
- * A zero delay opens at once; a zero fee or duration keeps the fixed trade fee.
- */
-export async function buildSetLaunchGuard(
-  program: Program<Theforce>,
-  admin: PublicKey,
-  guard: { activationDelay: number; cliffFeeBps: number; feeDecaySeconds: number }
-) {
-  return {
-    instructions: [
-      await program.methods
-        .setLaunchGuard(guard.activationDelay, guard.cliffFeeBps, guard.feeDecaySeconds)
-        .accountsStrict(settingsAccounts(program, admin))
-        .instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
-}
-
 /** Seconds a snapshot pool created now would stay open for payment. */
 export async function readSnapshotPaymentWindow(program: Program<Theforce>) {
   return (await readLaunchpadSettings(program)).paymentWindow;
-}
-
-const settingsAccounts = (program: Program<Theforce>, admin: PublicKey) => ({
-  admin,
-  platformAuthority: platformAuthorityAddress(program.programId),
-  config: launchpadConfigAddress(program.programId),
-  systemProgram: SystemProgram.programId,
-});
-
-/** Platform administrator only. Affects pools created afterwards; existing pools keep their window. */
-export async function buildSetSnapshotPaymentWindow(program: Program<Theforce>, admin: PublicKey, seconds: number) {
-  return {
-    instructions: [await program.methods.setSnapshotPaymentWindow(new BN(seconds)).accountsStrict(settingsAccounts(program, admin)).instruction()],
-    signers: [] as Keypair[],
-  };
-}
-
-/** Platform administrator only: true limits snapshot launches to the administrator and the pool's creator. */
-export async function buildSetSnapshotLaunchRestricted(program: Program<Theforce>, admin: PublicKey, restricted: boolean) {
-  return {
-    instructions: [await program.methods.setSnapshotLaunchRestricted(restricted).accountsStrict(settingsAccounts(program, admin)).instruction()],
-    signers: [] as Keypair[],
-  };
-}
-
-/** Platform administrator only: who else may claim platform LP fees; PublicKey.default removes it. */
-export async function buildSetLpAuthority(program: Program<Theforce>, admin: PublicKey, lpAuthority: PublicKey) {
-  return {
-    instructions: [await program.methods.setLpAuthority(lpAuthority).accountsStrict(settingsAccounts(program, admin)).instruction()],
-    signers: [] as Keypair[],
-  };
-}
-
-/**
- * Platform administrator only. `launch` is the launched SnapshotPool or Presale account whose mint
- * becomes the platform token; the program refuses anything it did not launch.
- */
-export async function buildSetPlatformToken(program: Program<Theforce>, admin: PublicKey, launch: PublicKey) {
-  return {
-    instructions: [
-      await program.methods.setPlatformToken().accountsStrict({ settings: settingsAccounts(program, admin), launch }).instruction(),
-    ],
-    signers: [] as Keypair[],
-  };
 }
 
 export const launchRegistryAddress =(program: PublicKey, creator: PublicKey) =>
