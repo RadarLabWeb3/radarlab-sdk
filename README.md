@@ -8,6 +8,8 @@ Solana transactions. It never holds keys: you sign with your own wallet.
 
 ## CLI
 
+Node.js 20 or later.
+
 ```bash
 npm i -g @radarlab/sdk
 radarlab status --wallet <address>

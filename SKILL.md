@@ -17,7 +17,7 @@ The `radarlab` CLI reads chain state and builds **unsigned** transactions. It ne
 ## Setup
 
 ```bash
-npm i -g @radarlab/sdk      # provides the `radarlab` command (Node 18+)
+npm i -g @radarlab/sdk      # provides the `radarlab` command (Node 20+)
 radarlab info               # check it runs: prints the version and the program, pool and token addresses
 ```
 

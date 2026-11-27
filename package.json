@@ -17,7 +17,7 @@
     "skill"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "bin": {
     "radarlab": "dist/cli.cjs"

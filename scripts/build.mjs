@@ -1,6 +1,6 @@
 // Builds @radarlab/sdk into dist/ (or the directory given as the first argument):
 //   index.js / index.cjs  the library: packages/core inlined, its npm dependencies left to the installer
-//   cli.cjs               the radarlab command: everything inlined, Node 18+
+//   cli.cjs               the radarlab command: everything inlined, Node 20+
 // The deployment (program, custody program, token) is nova's mainnet: deployment.json in the standalone repository
 // (written by scripts/export.mjs), otherwise apps/nova/.env and .env.production in the monorepo.
 import { build } from 'esbuild';
@@ -33,7 +33,7 @@ const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error(`package.json has no valid version: ${version}`);
 
 const common = {
-  bundle: true, platform: 'node', target: 'node18', logLevel: 'warning',
+  bundle: true, platform: 'node', target: 'node20', logLevel: 'warning',
   // The package version, so the library's VERSION and `radarlab --version` match what npm installed.
   define: { 'import.meta.env': JSON.stringify(env), __RADARLAB_SDK_VERSION__: JSON.stringify(version) },
   // The standalone repository imports ./core directly; the monorepo maps the package name to packages/core.
@@ -47,15 +47,18 @@ process.removeAllListeners('warning'); process.on('warning', () => {});
 const DEPENDENCIES = ['@solana/web3.js', '@solana/spl-token', '@coral-xyz/anchor', '@meteora-ag/cp-amm-sdk', '@noble/hashes'];
 // The library leaves its dependencies' entry points to the installer, but bundles deep file imports such as
 // @coral-xyz/anchor/dist/cjs/utils/bytes: bundlers take them, Node's ESM loader rejects them.
-const dependencies = { name: 'dependencies', setup(build) {
-  build.onResolve({ filter: /^@(solana|coral-xyz|meteora-ag|noble)\// }, args => DEPENDENCIES.includes(args.path) ? { path: args.path, external: true } : undefined);
-} };
+// The ES module also bundles the dependencies Node can only load as CommonJS whose named exports Node 20–22 cannot
+// see (`import { BN } from '@coral-xyz/anchor'` fails there; Node 24 copes). Only the CommonJS build leaves them out.
+const ESM_BUNDLED = ['@coral-xyz/anchor'];
+const dependencies = (bundled = []) => ({ name: 'dependencies', setup(build) {
+  build.onResolve({ filter: /^@(solana|coral-xyz|meteora-ag|noble)\// }, args => DEPENDENCIES.includes(args.path) && !bundled.includes(args.path) ? { path: args.path, external: true } : undefined);
+} });
 
 // Imported by scripts/export.mjs for the deployment only.
 if (process.argv[1] === fileURLToPath(import.meta.url)) await Promise.all([
-  build({ ...common, entryPoints: [join(root, 'src/index.ts')], format: 'esm', outfile: join(out, 'index.js'), plugins: [dependencies],
+  build({ ...common, entryPoints: [join(root, 'src/index.ts')], format: 'esm', outfile: join(out, 'index.js'), plugins: [dependencies(ESM_BUNDLED)],
     // Bundled CommonJS code (qrcode via core) requires Node built-ins; an ES module has no require of its own.
     banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } }),
-  build({ ...common, entryPoints: [join(root, 'src/index.ts')], format: 'cjs', outfile: join(out, 'index.cjs'), plugins: [dependencies] }),
+  build({ ...common, entryPoints: [join(root, 'src/index.ts')], format: 'cjs', outfile: join(out, 'index.cjs'), plugins: [dependencies()] }),
   build({ ...common, entryPoints: [join(root, 'src/cli.ts')], format: 'cjs', outfile: join(out, 'cli.cjs'), banner: { js: BANNER } }),
 ]).then(() => console.log(`built ${out} v${version} (${Object.keys(env).join(', ')})`));
