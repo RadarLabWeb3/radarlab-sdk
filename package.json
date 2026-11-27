@@ -1,0 +1,64 @@
+{
+  "name": "@radarlab/sdk",
+  "version": "0.1.0",
+  "description": "Radar Lab (radarlab.dev), the Solana launch platform with built-in social DeFi, for Node.js and AI agents: read a wallet's VBC staking state and build unsigned Solana transactions. Ships the radarlab CLI and an agent SKILL.md.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://www.radarlab.dev",
+  "keywords": [
+    "solana",
+    "radarlab",
+    "launchpad",
+    "staking",
+    "defi",
+    "sdk",
+    "cli",
+    "agent",
+    "skill"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "radarlab": "dist/cli.cjs"
+  },
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./SKILL.md": "./SKILL.md"
+  },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.31.1",
+    "@meteora-ag/cp-amm-sdk": "^1.4.7",
+    "@noble/hashes": "^1.8.0",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "^1.98.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.7",
+    "@solana/wallet-adapter-base": "^0.9.27",
+    "@solana-mobile/wallet-adapter-mobile": "^2.2.3",
+    "@types/node": "^24.5.2",
+    "typescript": "~5.8.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RadarLabWeb3/radarlab-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RadarLabWeb3/radarlab-sdk/issues"
+  }
+}
