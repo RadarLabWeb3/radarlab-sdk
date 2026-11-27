@@ -125,3 +125,13 @@ test('the IDLs hold user instructions only', () => {
   assert.deepEqual(custody.instructions, []);
   for (const i of theforce.instructions) assert.ok(i.accounts.every(a => a.name !== 'admin' || i.name === 'launch_snapshot'), `${i.name} takes an admin signer`);
 });
+
+test('the agent skill is at skills/radarlab/SKILL.md, and radarlab skill points at it', () => {
+  const { existsSync, readFileSync } = require('node:fs');
+  const path = cli('skill').out.path;
+  assert.equal(path, join(root, 'skills/radarlab/SKILL.md'));
+  assert.ok(existsSync(path));
+  assert.match(readFileSync(path, 'utf8'), /^---\nname: radarlab\n/);
+  assert.equal(pkg.exports['./SKILL.md'], './skills/radarlab/SKILL.md');
+  assert.ok(pkg.files.includes('skills'));
+});

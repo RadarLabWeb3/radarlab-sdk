@@ -34,11 +34,12 @@ refused, because they cannot sign the transactions the CLI builds.
 
 ## Agent skill
 
-The package ships `SKILL.md`, with the commands, the signing flow and the error codes. Install it for Claude Code and
-other agents:
+The agent skill is [`skills/radarlab/SKILL.md`](skills/radarlab/SKILL.md): the commands, the signing flow and the error
+codes. It ships in the npm package too. Install it for Claude Code and other agents:
 
 ```bash
-npx skills add https://www.radarlab.dev/skill/SKILL.md
+npx skills add RadarLabWeb3/radarlab-sdk                  # from this repository
+npx skills add https://www.radarlab.dev/skill/SKILL.md    # or from the Radar Lab site
 ```
 
 ## Library

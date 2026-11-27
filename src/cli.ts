@@ -37,7 +37,7 @@ Build a transaction (unsigned; the wallet signs and sends it)
   run-buyback --wallet <w> --token <t>
 
   version   This CLI's version as JSON (--version / -v prints it bare)
-  skill     Path of the bundled SKILL.md
+  skill     Path of the bundled agent skill (skills/radarlab/SKILL.md)
   --rpc <url>   Use this RPC instead of the public presets`;
 
 const FLAGS = new Set(['compound']);
@@ -77,7 +77,7 @@ async function main() {
   if (command === 'version') return { version: VERSION };
   if (command === 'info') return { version: VERSION, ...deployment };
   if (command === 'tokens') return { tokens: deployment.tokens };
-  if (command === 'skill') return { path: join(__dirname, '..', 'SKILL.md') };
+  if (command === 'skill') return { path: join(__dirname, '..', 'skills', 'radarlab', 'SKILL.md') };
   const sdk = createRadarLab({ rpc: o.rpc === 'true' ? undefined : o.rpc });
   const wallet = () => need(o, 'wallet'), token = () => need(o, 'token');
   switch (command) {
