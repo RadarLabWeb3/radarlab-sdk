@@ -29,9 +29,13 @@ const standalone = existsSync(join(root, 'deployment.json'));
 const env = standalone ? JSON.parse(readFileSync(join(root, 'deployment.json'), 'utf8')) : novaDeployment();
 if (!env.VITE_PROGRAM_ID || !env.VITE_CUSTODY_PROGRAM_ID) throw new Error('No deployment: VITE_PROGRAM_ID and VITE_CUSTODY_PROGRAM_ID are required.');
 
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error(`package.json has no valid version: ${version}`);
+
 const common = {
   bundle: true, platform: 'node', target: 'node18', logLevel: 'warning',
-  define: { 'import.meta.env': JSON.stringify(env) },
+  // The package version, so the library's VERSION and `radarlab --version` match what npm installed.
+  define: { 'import.meta.env': JSON.stringify(env), __RADARLAB_SDK_VERSION__: JSON.stringify(version) },
   // The standalone repository imports ./core directly; the monorepo maps the package name to packages/core.
   alias: standalone ? {} : { '@theforce/core': resolve(root, '../core/src') },
 };
@@ -54,4 +58,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) await Promise.all([
     banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } }),
   build({ ...common, entryPoints: [join(root, 'src/index.ts')], format: 'cjs', outfile: join(out, 'index.cjs'), plugins: [dependencies] }),
   build({ ...common, entryPoints: [join(root, 'src/cli.ts')], format: 'cjs', outfile: join(out, 'cli.cjs'), banner: { js: BANNER } }),
-]).then(() => console.log(`built ${out} (${Object.keys(env).join(', ')})`));
+]).then(() => console.log(`built ${out} v${version} (${Object.keys(env).join(', ')})`));

@@ -24,9 +24,19 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      # The CLI starts and prints the baked deployment, with no network needed.
+      # The CLI starts and prints the baked deployment, with no network needed, and the built version is package.json's.
       - name: CLI smoke test
-        run: node dist/cli.cjs info
+        run: |
+          node dist/cli.cjs info
+          expected="$(node -p "require('./package.json').version")"
+          for actual in "$(node dist/cli.cjs --version)" \
+                        "$(node -p "require('./dist/index.cjs').VERSION")" \
+                        "$(node --input-type=module -e "import { VERSION } from './dist/index.js'; console.log(VERSION)")"; do
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Built version $actual does not match package.json $expected"
+              exit 1
+            fi
+          done
       - name: Package contents
         run: npm pack --dry-run
 

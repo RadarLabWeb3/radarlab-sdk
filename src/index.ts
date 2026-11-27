@@ -150,4 +150,9 @@ export function createRadarLab(options: RadarLabOptions = {}) {
   return { connection, status, buildStake };
 }
 
+// Replaced at build time with package.json's version (scripts/build.mjs).
+declare const __RADARLAB_SDK_VERSION__: string;
+/** This package's version, as published to npm. */
+export const VERSION: string = __RADARLAB_SDK_VERSION__;
+
 export const deployment = { program: PROGRAM_ID, pool: DEFI_POOL, mint: TOKEN_MINT, symbol: TOKEN_SYMBOL };

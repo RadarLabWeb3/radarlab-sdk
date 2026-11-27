@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { createRadarLab, deployment, type UnsignedTransaction } from './index';
+import { createRadarLab, deployment, VERSION, type UnsignedTransaction } from './index';
 
 // Bundled as CommonJS (dist/cli.cjs), so the file's directory is __dirname.
 declare const __dirname: string;
@@ -11,8 +11,9 @@ const USAGE = `radarlab <command> [options]
 
   status  --wallet <address>                    Balances, stake, pending rewards, activation
   stake   --wallet <address> --amount <tokens>  Build an unsigned stake transaction
-  info                                          Program, pool and token addresses
+  info                                          Version, program, pool and token addresses
   skill                                         Path of the bundled SKILL.md
+  version                                       This CLI's version as JSON (--version / -v prints it bare)
 
   --rpc <url>   Use this RPC instead of the public presets`;
 
@@ -41,9 +42,11 @@ const forWallet = (wallet: string, tx: UnsignedTransaction) => ({
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  if (!command || command === 'help' || command === '--help') { process.stdout.write(`${USAGE}\n`); return; }
+  if (!command || command === 'help' || command === '--help') { process.stdout.write(`radarlab ${VERSION}\n\n${USAGE}\n`); return; }
+  if (command === '--version' || command === '-v') { process.stdout.write(`${VERSION}\n`); return; }
+  if (command === 'version') return { version: VERSION };
   const o = options(rest);
-  if (command === 'info') return deployment;
+  if (command === 'info') return { version: VERSION, ...deployment };
   if (command === 'skill') return { path: join(__dirname, '..', 'SKILL.md') };
   const sdk = createRadarLab({ rpc: o.rpc === 'true' ? undefined : o.rpc });
   if (command === 'status') return sdk.status(need(o, 'wallet'));

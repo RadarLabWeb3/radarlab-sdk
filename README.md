@@ -12,6 +12,7 @@ Solana transactions. It never holds keys: you sign with your own wallet.
 npm i -g @radarlab/sdk
 radarlab status --wallet <address>
 radarlab stake --wallet <address> --amount 100
+radarlab --version
 ```
 
 Each command prints JSON. `stake` returns a base64 unsigned transaction, the simulated balance changes, and the
@@ -31,7 +32,7 @@ npx skills add https://www.radarlab.dev/skill/SKILL.md
 ## Library
 
 ```ts
-import { createRadarLab } from '@radarlab/sdk';
+import { createRadarLab, VERSION } from '@radarlab/sdk';
 
 const radar = createRadarLab();                 // or createRadarLab({ rpc: 'https://...' })
 const status = await radar.status(wallet);

@@ -18,7 +18,7 @@ The `radarlab` CLI reads chain state and builds **unsigned** transactions. It ne
 
 ```bash
 npm i -g @radarlab/sdk      # provides the `radarlab` command (Node 18+)
-radarlab info               # check it runs: prints the program, pool and token addresses
+radarlab info               # check it runs: prints the version and the program, pool and token addresses
 ```
 
 Every command prints one JSON object. A failure is `{"error": "..."}` with exit code 1. `--rpc <url>` uses another
@@ -30,7 +30,7 @@ Solana RPC than the built-in public ones.
 |---|---|
 | Position, balances, pending rewards, activation | `radarlab status --wallet <address>` |
 | Stake VBC | `radarlab stake --wallet <address> --amount <VBC>` |
-| Protocol addresses | `radarlab info` |
+| CLI version and protocol addresses | `radarlab info` |
 
 Amounts are in whole tokens (`--amount 12.5` is 12.5 VBC), never raw units.
 
