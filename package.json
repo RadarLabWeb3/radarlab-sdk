@@ -1,6 +1,6 @@
 {
   "name": "@radarlab/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Radar Lab (radarlab.dev), the Solana launch platform with built-in social DeFi, for Node.js and AI agents: read a wallet's VBC staking state and build unsigned Solana transactions. Ships the radarlab CLI and an agent SKILL.md.",
   "type": "module",
   "license": "MIT",
