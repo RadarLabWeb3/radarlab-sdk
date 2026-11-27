@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # Offline unit tests of the built package: units, addresses, tokens, version, the CLI's JSON errors.
+      - run: npm test
       # The CLI starts and prints the baked deployment, with no network needed, and the built version is package.json's.
       - name: CLI smoke test
         run: |

@@ -12,7 +12,9 @@ const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '..')
 const out = resolve(process.argv[2] ?? join(root, 'dist'));
 
 // Only the deployment keys; the chat's Supabase settings stay out of a published package.
-export const KEYS = ['VITE_PROGRAM_ID', 'VITE_CUSTODY_PROGRAM_ID', 'VITE_ROUTER', 'VITE_SNAPSHOT_POOL', 'VITE_TOKEN_MINT', 'VITE_DEFI_POOL', 'VITE_TOKEN_SYMBOL', 'VITE_TOKEN_NAME'];
+// No token keys: the SDK has no default token. Every token operation names one (src/tokens.ts knows VBC by symbol), so
+// the protocol client is always created for that token and never falls back to an app's own.
+export const KEYS = ['VITE_PROGRAM_ID', 'VITE_CUSTODY_PROGRAM_ID', 'VITE_ROUTER'];
 export function novaDeployment() {
   const env = {};
   for (const file of ['.env', '.env.production']) {

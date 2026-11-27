@@ -1,7 +1,7 @@
 {
   "name": "@radarlab/sdk",
-  "version": "0.1.1",
-  "description": "Radar Lab (radarlab.dev), the Solana launch platform with built-in social DeFi, for Node.js and AI agents: read a wallet's VBC staking state and build unsigned Solana transactions. Ships the radarlab CLI and an agent SKILL.md.",
+  "version": "0.2.0",
+  "description": "Radar Lab (radarlab.dev), the Solana launch platform with built-in social DeFi, for Node.js and AI agents: every app feature for any launched token (VBC by symbol), built as transactions for your own wallet. Ships the radarlab CLI and an agent SKILL.md.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://www.radarlab.dev",
@@ -38,7 +38,8 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test test/sdk.test.cjs"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.31.1",

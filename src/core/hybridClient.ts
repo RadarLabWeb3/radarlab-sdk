@@ -115,9 +115,24 @@ export type SwapQuote = { input: bigint; inputSol: boolean; slippage: number; ou
 /** `output`/`out`: a withdrawal sold to one token ('SOL', 'USDC' or 'USDT') and the amount that sale is quoted to return. */
 export type LpQuote = { liquidity: bigint; a: bigint; b: bigint; counterpart: bigint; created: number; input: bigint; token: string; method: string; adding: boolean; output?: string; out?: bigint };
 
-export function createClient(connection: Connection, reuse = false) {
+/**
+ * The token a client works on. Without one, the app's own token from config (TOKEN_MINT, DEFI_POOL, SNAPSHOT_POOL), as the
+ * frontends use it. With one, its staking pool is ["defi_pool", mint]; `snapshotPool` names the snapshot pool it launched
+ * from, for the buyback (none: the token has no buyback here); `symbol` labels it in messages.
+ */
+export type Project = { mint: string; snapshotPool?: string; symbol?: string };
+
+export function createClient(connection: Connection, reuse = false, project?: Project) {
   connection = batchedConnection(connection, reuse);
-  const configured = DEFI_POOL;
+  let projectMint = TOKEN_MINT, configured = DEFI_POOL, projectSnapshotPool = SNAPSHOT_POOL, projectSymbol = TOKEN_SYMBOL;
+  if (project) {
+    let mint: PublicKey;
+    try { mint = new PublicKey(project.mint); } catch { throw new Error(`Not a token mint address: ${project.mint}`); }
+    projectMint = mint.toBase58();
+    configured = pda(new PublicKey(programIdl.address), 'defi_pool', mint.toBuffer()).toBase58();
+    projectSnapshotPool = project.snapshotPool ?? '';
+    projectSymbol = project.symbol ?? projectMint;
+  }
   let pool: PublicKey = PublicKey.default;
   try { if (configured) pool = new PublicKey(configured); } catch { throw new Error('质押池配置异常，请联系项目维护者。'); }
   const provider = { connection } as AnchorProvider;
@@ -133,7 +148,7 @@ export function createClient(connection: Connection, reuse = false) {
    */
   function prefetch(user: PublicKey) {
     clearAccountCache(connection);
-    const mint = new PublicKey(TOKEN_MINT), market = marketAddress();
+    const mint = new PublicKey(projectMint), market = marketAddress();
     // The clock completes what a swap reads (`swapView`), so a swap builds from this batch alone.
     const keys = [user, mint, NATIVE_MINT, SYSVAR_RENT_PUBKEY, SYSVAR_CLOCK_PUBKEY, deriveCustomizablePoolAddress(mint, NATIVE_MINT), referralAddress(user),
       ...(pool.equals(PublicKey.default) ? [] : [pool, userAddress(user), market, pda(CUSTODY_ID, 'custody_asset', market.toBuffer(), user.toBuffer())]),
@@ -161,7 +176,7 @@ export function createClient(connection: Connection, reuse = false) {
   }
   async function resolvePool(required = true) {
     if (!pool.equals(PublicKey.default)) return;
-    const mint = new PublicKey(TOKEN_MINT);
+    const mint = new PublicKey(projectMint);
     const sale = await program.account.presale.fetchNullable(pda(program.programId, 'presale', mint.toBuffer()));
     if (!sale || !sale.launched) {
       if (required) throw new Error('质押池尚未开放');
@@ -190,11 +205,11 @@ export function createClient(connection: Connection, reuse = false) {
   async function loadEmission() {
     await resolvePool();
     const [poolInfo, mintInfo, clock] = await Promise.all([
-      readOwned(pool, program.programId), readOwnedMint(new PublicKey(TOKEN_MINT)),
+      readOwned(pool, program.programId), readOwnedMint(new PublicKey(projectMint)),
       connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY, 'confirmed'),
     ]);
     const state = program.coder.accounts.decode<Pool>('defiPoolState', poolInfo.data);
-    if (state.tokenMint.toBase58() !== TOKEN_MINT) throw new Error('质押池代币与当前项目不匹配');
+    if (state.tokenMint.toBase58() !== projectMint) throw new Error('质押池代币与当前项目不匹配');
     const mint = unpackMint(state.tokenMint, mintInfo, mintInfo.owner);
     if (mint.decimals !== Number(state.decimals)) throw new Error('代币精度与池配置不匹配');
     return { pool: state, mintSupply: mint.supply, now: clock ? le(clock.data.subarray(32, 40), true) : bi(state.lastUpdateTime) };
@@ -217,7 +232,7 @@ export function createClient(connection: Connection, reuse = false) {
       throw new Error('未找到当前版本的链上账户，请核对 RPC 网络与池地址。');
     }
     const state = poolInfo ? program.coder.accounts.decode<Pool>('defiPoolState', poolInfo.data) : null;
-    if (state && state.tokenMint.toBase58() !== TOKEN_MINT) throw new Error('质押池代币与当前项目不匹配');
+    if (state && state.tokenMint.toBase58() !== projectMint) throw new Error('质押池代币与当前项目不匹配');
     const { people, downstream } = await readDirectReferrals(program, pool, state, referral.selfIndex, [platform.data, map?.data ?? null, record?.owner.equals(program.programId) ? record.data : null]);
     return { referral, people, downstream };
   }
@@ -242,12 +257,12 @@ export function createClient(connection: Connection, reuse = false) {
   async function load(user: PublicKey | null): Promise<Snapshot | { pool: null; referral: Referral | null }> {
     await resolvePool(false);
     const hint = user && !pool.equals(PublicKey.default) ? readHint(user) : null;
-    const keys = [pool, SYSVAR_CLOCK_PUBKEY, new PublicKey(TOKEN_MINT),
+    const keys = [pool, SYSVAR_CLOCK_PUBKEY, new PublicKey(projectMint),
       ...(user ? [userAddress(user), referralAddress(user), user] : []),
       // Shared page metadata and wallet ATAs fit in the existing first batch. Referral pages and the pool user map grow
       // with every user, so the invite page reads them itself rather than every staking load.
-      ...(reuse ? [pda(program.programId, 'presale', new PublicKey(TOKEN_MINT).toBuffer()), ...(user ? [
-        ...[TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(tokenProgram => getAssociatedTokenAddressSync(new PublicKey(TOKEN_MINT), user, false, tokenProgram)),
+      ...(reuse ? [pda(program.programId, 'presale', new PublicKey(projectMint).toBuffer()), ...(user ? [
+        ...[TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(tokenProgram => getAssociatedTokenAddressSync(new PublicKey(projectMint), user, false, tokenProgram)),
       ] : [])] : [])];
     // Prices ride along: the LP market names the DAMM pool (read in the second batch), and the SOL/USDC pool is fixed.
     const marketIndex = keys.push(marketAddress(), new PublicKey(SOL_USD_POOL)) - 2;
@@ -259,7 +274,7 @@ export function createClient(connection: Connection, reuse = false) {
     const rankGuessIndex = hint?.ranked ? keys.push(poolDataAddress(program.programId, pool, 2), poolDataAddress(program.programId, pool, 3)) - 2 : -1;
     // lpFees reads the LP position after the custody asset that names it; the remembered one is served from this batch.
     if (hint?.lp) keys.push(new PublicKey(hint.lp));
-    const dammGuess = deriveCustomizablePoolAddress(new PublicKey(TOKEN_MINT), NATIVE_MINT);
+    const dammGuess = deriveCustomizablePoolAddress(new PublicKey(projectMint), NATIVE_MINT);
     const dammGuessIndex = keys.push(dammGuess) - 1;
     const nodeRead = (stindex: number, capacity: number) => connection.getAccountInfo(poolDataAddress(program.programId, pool, 1, Math.floor(stindex / capacity)),
       { commitment: 'confirmed', dataSlice: { offset: POOL_DATA_HEADER + (stindex % capacity) * 64, length: 64 } });
@@ -276,7 +291,7 @@ export function createClient(connection: Connection, reuse = false) {
     const state = decode<Pool>('defiPoolState', infos[0])!;
     const position = decode<Position>('defiUserState', user ? infos[3] : null);
     if (position && !position.address.equals(user!)) throw new Error('质押账户与当前钱包不匹配');
-    if (state.tokenMint.toBase58() !== TOKEN_MINT) throw new Error('质押池代币与当前项目不匹配');
+    if (state.tokenMint.toBase58() !== projectMint) throw new Error('质押池代币与当前项目不匹配');
     const mintInfo = infos[2];
     if (!mintInfo || ![TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].some(p => mintInfo.owner.equals(p))) throw new Error('代币账户无效');
     const mint = unpackMint(state.tokenMint, mintInfo, mintInfo.owner);
@@ -359,7 +374,7 @@ export function createClient(connection: Connection, reuse = false) {
     clearAccountCache(connection);
     const ranked = bi(last.user.principal) >= 10n ** bi(last.pool.decimals), stindex = last.user.stindex, capacity = last.pool.nodePageCapacity;
     const keys = [pool, SYSVAR_CLOCK_PUBKEY, userAddress(user), ...(ranked ? [poolDataAddress(program.programId, pool, 2), poolDataAddress(program.programId, pool, 3)] : [])];
-    const marketKey = marketAddress(), lp = fees ? readHint(user)?.lp ?? null : null, dammKey = deriveCustomizablePoolAddress(new PublicKey(TOKEN_MINT), NATIVE_MINT);
+    const marketKey = marketAddress(), lp = fees ? readHint(user)?.lp ?? null : null, dammKey = deriveCustomizablePoolAddress(new PublicKey(projectMint), NATIVE_MINT);
     const feeIndex = fees ? keys.push(pda(CUSTODY_ID, 'custody_asset', marketKey.toBuffer(), user.toBuffer()), marketKey, ...(lp ? [new PublicKey(lp), dammKey] : [])) - (lp ? 4 : 2) : -1;
     const [infos, nodeInfo] = await Promise.all([connection.getMultipleAccountsInfo(keys, 'confirmed'),
       stindex === EMPTY ? null : connection.getAccountInfo(poolDataAddress(program.programId, pool, 1, Math.floor(stindex / capacity)),
@@ -381,7 +396,7 @@ export function createClient(connection: Connection, reuse = false) {
     const asset = custody.coder.accounts.decode<IdlAccounts<AssetCustody>['custodyAsset']>('custodyAsset', assetInfo.data);
     if (asset.position.equals(PublicKey.default)) return { rewards, daily, fees: { sol: 0n, token: 0n } };
     const market = custody.coder.accounts.decode<IdlAccounts<AssetCustody>['custodyMarket']>('custodyMarket', marketInfo.data);
-    if (!asset.user.equals(user) || !asset.market.equals(marketKey) || !market.mainPool.equals(pool) || market.mint.toBase58() !== TOKEN_MINT) return null;
+    if (!asset.user.equals(user) || !asset.market.equals(marketKey) || !market.mainPool.equals(pool) || market.mint.toBase58() !== projectMint) return null;
     if (asset.position.toBase58() !== lp || !market.dammPool.equals(dammKey) || !positionInfo?.owner.equals(CP_AMM_PROGRAM_ID) || !dammInfo?.owner.equals(CP_AMM_PROGRAM_ID)) return null;
     const damm = amm._program.coder.accounts.decode<AmmPool>('pool', dammInfo.data);
     const lpPosition = amm._program.coder.accounts.decode<PositionState>('position', positionInfo.data);
@@ -394,7 +409,7 @@ export function createClient(connection: Connection, reuse = false) {
   /** Rent-exempt minimum of the treasury, a zero-data System account, at the default rent (as Rent::minimum_balance(0)). */
   const TREASURY_RENT = 890_880n;
   function snapshotPoolKey() {
-    try { return SNAPSHOT_POOL ? new PublicKey(SNAPSHOT_POOL) : null; } catch { return null; }
+    try { return projectSnapshotPool ? new PublicKey(projectSnapshotPool) : null; } catch { return null; }
   }
   /** The buyback card's figures: pool and treasury in one read, then the treasury's recent signatures for the last round. */
   /** The buyback figures from the snapshot pool and its treasury, null before launch or without a configured pool. */
@@ -465,7 +480,7 @@ export function createClient(connection: Connection, reuse = false) {
     ]);
     if (!asset || asset.position.equals(PublicKey.default)) return { sol: 0n, token: 0n, amounts: { sol: 0n, token: 0n }, position: null };
     if (!asset.user.equals(user) || !asset.market.equals(marketKey)) throw new Error('LP 托管仓位不匹配');
-    if (!market.mainPool.equals(pool) || market.mint.toBase58() !== TOKEN_MINT) throw new Error('LP 市场不匹配');
+    if (!market.mainPool.equals(pool) || market.mint.toBase58() !== projectMint) throw new Error('LP 市场不匹配');
     const [state, position] = await Promise.all([amm.fetchPoolState(market.dammPool), amm.fetchPositionState(asset.position)]);
     if (!position.pool.equals(market.dammPool) || !position.nftMint.equals(asset.nftMint)) throw new Error('LP 仓位不匹配');
     const nativeA = state.tokenAMint.equals(NATIVE_MINT);
@@ -476,7 +491,7 @@ export function createClient(connection: Connection, reuse = false) {
     return { sol: bi(nativeA ? fees.feeTokenA : fees.feeTokenB), token: bi(nativeA ? fees.feeTokenB : fees.feeTokenA), amounts: { sol: bi(nativeA ? a : b), token: bi(nativeA ? b : a) }, position: asset.position };
   }
   async function walletBalance(user: PublicKey) {
-    const mintAddress = new PublicKey(TOKEN_MINT);
+    const mintAddress = new PublicKey(projectMint);
     const atas = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(owner => getAssociatedTokenAddressSync(mintAddress, user, false, owner));
     const [mintInfo, wallet, legacyAccount, token2022Account] = await connection.getMultipleAccountsInfo([mintAddress, user, ...atas], 'confirmed');
     if (!mintInfo || ![TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].some(p => mintInfo.owner.equals(p))) throw new Error('代币账户无效');
@@ -490,11 +505,11 @@ export function createClient(connection: Connection, reuse = false) {
     const market = await custody.account.custodyMarket.fetch(marketAddress());
     if (!market.mainPool.equals(pool)) throw new Error('LP 市场与质押池不匹配');
     const state = await amm.fetchPoolState(market.dammPool);
-    if (!state.tokenAMint.equals(NATIVE_MINT) && !state.tokenBMint.equals(NATIVE_MINT)) throw new Error(`当前 LP 池不是 ${TOKEN_SYMBOL} / SOL 池`);
+    if (!state.tokenAMint.equals(NATIVE_MINT) && !state.tokenBMint.equals(NATIVE_MINT)) throw new Error(`当前 LP 池不是 ${projectSymbol} / SOL 池`);
     const [a, b] = await Promise.all([readOwnedMint(state.tokenAMint), readOwnedMint(state.tokenBMint)]);
     const mintA = unpackMint(state.tokenAMint, a, a.owner), mintB = unpackMint(state.tokenBMint, b, b.owner);
     const forcePool = await program.account.defiPoolState.fetch(pool);
-    if (![state.tokenAMint, state.tokenBMint].some(m => m.equals(forcePool.tokenMint))) throw new Error(`LP ${TOKEN_SYMBOL} 不匹配`);
+    if (![state.tokenAMint, state.tokenBMint].some(m => m.equals(forcePool.tokenMint))) throw new Error(`LP ${projectSymbol} 不匹配`);
     return { market, state, mintA, mintB, programA: a.owner, programB: b.owner };
   }
   /**
@@ -506,7 +521,7 @@ export function createClient(connection: Connection, reuse = false) {
   async function swapView(user: PublicKey | null, fresh = true): Promise<SwapView> {
     await resolvePool(false);
     if (fresh) clearAccountCache(connection);
-    const mint = new PublicKey(TOKEN_MINT), dammGuess = deriveCustomizablePoolAddress(mint, NATIVE_MINT);
+    const mint = new PublicKey(projectMint), dammGuess = deriveCustomizablePoolAddress(mint, NATIVE_MINT);
     const atas = user ? [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(owner => getAssociatedTokenAddressSync(mint, user, false, owner)) : [];
     const launched = !pool.equals(PublicKey.default);
     const base = [mint, NATIVE_MINT, SYSVAR_CLOCK_PUBKEY, dammGuess, ...(launched ? [marketAddress(), pool] : []), ...(user ? [user, ...atas] : [])];
@@ -530,9 +545,9 @@ export function createClient(connection: Connection, reuse = false) {
     const dammInfo = market.dammPool.equals(dammGuess) ? guessInfo : await connection.getAccountInfo(market.dammPool, 'confirmed');
     if (!dammInfo?.owner.equals(CP_AMM_PROGRAM_ID)) throw new Error('LP 池不存在');
     const state = amm._program.coder.accounts.decode<AmmPool>('pool', dammInfo.data);
-    if (!state.tokenAMint.equals(NATIVE_MINT) && !state.tokenBMint.equals(NATIVE_MINT)) throw new Error(`当前 LP 池不是 ${TOKEN_SYMBOL} / SOL 池`);
-    if (![state.tokenAMint, state.tokenBMint].some(m => m.equals(mint))) throw new Error(`LP ${TOKEN_SYMBOL} 不匹配`);
-    if (!poolInfo?.owner.equals(program.programId) || !program.coder.accounts.decode<Pool>('defiPoolState', poolInfo.data).tokenMint.equals(mint)) throw new Error(`LP ${TOKEN_SYMBOL} 不匹配`);
+    if (!state.tokenAMint.equals(NATIVE_MINT) && !state.tokenBMint.equals(NATIVE_MINT)) throw new Error(`当前 LP 池不是 ${projectSymbol} / SOL 池`);
+    if (![state.tokenAMint, state.tokenBMint].some(m => m.equals(mint))) throw new Error(`LP ${projectSymbol} 不匹配`);
+    if (!poolInfo?.owner.equals(program.programId) || !program.coder.accounts.decode<Pool>('defiPoolState', poolInfo.data).tokenMint.equals(mint)) throw new Error(`LP ${projectSymbol} 不匹配`);
     if (!wsolInfo?.owner.equals(TOKEN_PROGRAM_ID)) throw new Error('代币账户无效');
     if (!clockInfo || clockInfo.data.length < 40) throw new Error('无法读取链上报价时间');
     const wsol = unpackMint(NATIVE_MINT, wsolInfo, TOKEN_PROGRAM_ID), solIsA = state.tokenAMint.equals(NATIVE_MINT);
@@ -556,7 +571,7 @@ export function createClient(connection: Connection, reuse = false) {
     const m = view.market;
     if (!m) throw new Error('质押池尚未开放');
     const { state, mintA, mintB, clock } = m;
-    const inputMint = inputSol ? NATIVE_MINT : new PublicKey(TOKEN_MINT);
+    const inputMint = inputSol ? NATIVE_MINT : new PublicKey(projectMint);
     const isA = state.tokenAMint.equals(inputMint);
     const feeBps = view.router?.feeBps ?? 0;
     let fee: bigint, output: bigint;
@@ -575,7 +590,7 @@ export function createClient(connection: Connection, reuse = false) {
     if (fresh.pool !== q.pool || fresh.output < q.minimum) throw new Error('池内价格已变化，请确认新报价后重试');
     if (ROUTER_ENABLED) return routedSolSwap(user, view, q);
     const { dammPool, state, programA, programB } = view.market!;
-    const project = new PublicKey(TOKEN_MINT), inputMint = q.inputSol ? NATIVE_MINT : project, outputMint = q.inputSol ? project : NATIVE_MINT;
+    const project = new PublicKey(projectMint), inputMint = q.inputSol ? NATIVE_MINT : project, outputMint = q.inputSol ? project : NATIVE_MINT;
     const tx = await amm.swap2({ payer: user, pool: dammPool, inputTokenMint: inputMint, outputTokenMint: outputMint, tokenAMint: state.tokenAMint, tokenBMint: state.tokenBMint, tokenAVault: state.tokenAVault, tokenBVault: state.tokenBVault, tokenAProgram: programA, tokenBProgram: programB, referralTokenAccount: null, poolState: state, swapMode: SwapMode.ExactIn, amountIn: bn(q.input), minimumAmountOut: bn(q.minimum) });
     const swaps = tx.instructions.filter(ix => ix.programId.equals(CP_AMM_PROGRAM_ID));
     if (swaps.length !== 1) throw new Error('兑换指令异常');
@@ -601,7 +616,7 @@ export function createClient(connection: Connection, reuse = false) {
    */
   async function routedSolSwap(user: PublicKey, view: SwapView, q: SwapQuote): Promise<Bundle> {
     const { dammPool, state, programA, programB } = view.market!;
-    const project = new PublicKey(TOKEN_MINT), projectProgram = state.tokenAMint.equals(project) ? programA : programB;
+    const project = new PublicKey(projectMint), projectProgram = state.tokenAMint.equals(project) ? programA : programB;
     const native = Keypair.generate(), projectAta = getAssociatedTokenAddressSync(project, user, false, projectProgram);
     const feeAuthority = swapFeeAuthority(program.programId), charged = q.feeBps > 0, feeVault = getAssociatedTokenAddressSync(NATIVE_MINT, feeAuthority, true);
     const [input, output] = q.inputSol ? [native.publicKey, projectAta] : [projectAta, native.publicKey];
@@ -661,7 +676,7 @@ export function createClient(connection: Connection, reuse = false) {
   function routerEstimate(view: SwapView, token: RouterToken, buy: boolean, input: bigint) {
     const m = view.market, r = view.router;
     if (!m || !r) throw new Error('兑换池尚未开放');
-    const project = new PublicKey(TOKEN_MINT);
+    const project = new PublicKey(projectMint);
     if (buy) {
       const fee = routerFee(input, r.feeBps);
       return { output: dammOut(m.state, m.mintA, m.mintB, m.clock, NATIVE_MINT, stableLeg(view, token, true, input - fee)), fee };
@@ -676,7 +691,7 @@ export function createClient(connection: Connection, reuse = false) {
   async function routerInstructions(user: PublicKey, view: SwapView, token: RouterToken, buy: boolean, amountIn: bigint, minOut: bigint) {
     const m = view.market, r = view.router;
     if (!m || !r) throw new Error('兑换池尚未开放');
-    const project = new PublicKey(TOKEN_MINT), stable = routerMint(token), pool = routerPool(token);
+    const project = new PublicKey(projectMint), stable = routerMint(token), pool = routerPool(token);
     const projectProgram = m.state.tokenAMint.equals(project) ? m.programA : m.programB;
     const stableAta = getAssociatedTokenAddressSync(stable, user), wsolAta = getAssociatedTokenAddressSync(NATIVE_MINT, user), projectAta = getAssociatedTokenAddressSync(project, user, false, projectProgram);
     let stableHop: AccountMeta[], stableArg: object;
@@ -747,7 +762,7 @@ export function createClient(connection: Connection, reuse = false) {
     }
     const minimum = output * (10_000n - bps) / 10_000n;
     if (minimum <= 0n) throw new Error('兑换数量太小或池内流动性不足');
-    const projectDecimals = (view.market.state.tokenAMint.equals(new PublicKey(TOKEN_MINT)) ? view.market.mintA : view.market.mintB).decimals;
+    const projectDecimals = (view.market.state.tokenAMint.equals(new PublicKey(projectMint)) ? view.market.mintA : view.market.mintB).decimals;
     return { token, buy, input, output, minimum, fee, feeBps: r.feeBps, exact, slippage, inputDecimals: buy ? ROUTER_DECIMALS : projectDecimals, outputDecimals: buy ? projectDecimals : ROUTER_DECIMALS, created: view.fetched };
   }
   /** Sends a router quote with its minimum; the contract refuses the swap if the output falls below it. */
@@ -856,7 +871,7 @@ export function createClient(connection: Connection, reuse = false) {
     if (!asset || asset.position.equals(PublicKey.default)) return bundle;
     if (!asset.user.equals(user) || !asset.market.equals(marketKey)) throw new Error('LP 托管仓位不匹配');
     const { market, state: s, programA, programB } = await lpState();
-    const project = new PublicKey(TOKEN_MINT), nativeA = s.tokenAMint.equals(NATIVE_MINT);
+    const project = new PublicKey(projectMint), nativeA = s.tokenAMint.equals(NATIVE_MINT);
     const projectProgram = nativeA ? programB : programA;
     const a = defiAccounts(program.programId, pool, project, user, projectProgram);
     const rent = await rentExempt(ACCOUNT_SIZE);
@@ -1182,8 +1197,8 @@ export async function execute(client: Pick<Client, 'connection'>, wallet: Transa
  * The two prices the staking load reads, on their own in one request: SOL per whole token from the token's DAMM v2 pool
  * with SOL (at its canonical address) and USD per SOL from SOL_USD_POOL; null where unreadable.
  */
-export async function readMarketPrices(connection: Connection): Promise<{ tokenSol: number | null; solUsd: number | null }> {
-  const mint = new PublicKey(TOKEN_MINT), damm = deriveCustomizablePoolAddress(mint, NATIVE_MINT);
+export async function readMarketPrices(connection: Connection, tokenMint = TOKEN_MINT): Promise<{ tokenSol: number | null; solUsd: number | null }> {
+  const mint = new PublicKey(tokenMint), damm = deriveCustomizablePoolAddress(mint, NATIVE_MINT);
   const [dammInfo, solUsdInfo, mintInfo] = await connection.getMultipleAccountsInfo([damm, new PublicKey(SOL_USD_POOL), mint], 'confirmed');
   let tokenSol: number | null = null;
   try {
